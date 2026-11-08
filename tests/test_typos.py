@@ -78,7 +78,31 @@ def test_question_is_never_corrected(tiny):
     assert out.contract_correction is None
 
 
-def test_selected_contract_and_flag_off_skip_correction(tiny):
+HARBOR = "cuad/HARBOR_Lease Agreement.txt"
+WESTERN = "cuad/WESTERN COPPER - NON-COMPETITION AGREEMENT.txt"
+
+
+def test_selected_contract_limits_correction_to_its_own_names():
+    names = ContractNames(DOCS)
+    fix = names.correct("the contract Western Cooper", WESTERN)
+    assert fix.corrections == {"cooper": "copper"} and fix.document_id == WESTERN
+    assert names.correct("the Lease with Harpor Group", HARBOR).corrections == {"harpor": "harbor"}  # ambiguous unselected
+    assert names.correct("the contract Western Cooper", HARBOR).corrections == {}  # not this contract's name
+    assert names.correct("the Western Copper contract", WESTERN).corrections == {}
+
+
+def test_typo_with_selected_contract_scores_like_correct_spelling(tiny):
+    cfg, ds = tiny
+    p = Pipeline(apply_overrides(cfg, SPLIT), ds.documents)
+    typo = p.search(f"Consider the License Agreement between Alphaco Inc. and Licensoor; {GOVERNING}", 3, document="AlphaCo")
+    right = p.search(f"Consider the License Agreement between Alphaco Inc. and Licensor; {GOVERNING}", 3, document="AlphaCo")
+    assert typo.contract_correction == {"document_id": ALPHA, "words": {"licensoor": "licensor"}}
+    assert typo.signal_value == right.signal_value and typo.abstained == right.abstained
+    assert [x["document_id"] for x in typo.passages] == [x["document_id"] for x in right.passages]
+    assert right.contract_correction is None
+
+
+def test_other_contract_selected_and_flag_off_skip_correction(tiny):
     cfg, ds = tiny
     q = f"Consider the License Agreement between Alphaco Inc. and Licensoor; {GOVERNING}"
     assert Pipeline(apply_overrides(cfg, SPLIT), ds.documents).search(q, 3, document="BetaInc").contract_correction is None

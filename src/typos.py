@@ -7,7 +7,8 @@ Only the preamble is ever changed. A word is corrected only if ALL of these hold
   - every such near word belongs to exactly one contract, and all corrected words agree on it.
 A correction is reported to the user, and retrieval.py also requires the corrected name to route
 to that contract. A word with several possible contracts is not corrected: those contracts are
-offered as suggestions instead.
+offered as suggestions instead. When the user has selected a contract, only that contract's own
+names are considered, so the search cannot move to a different contract.
 """
 
 from __future__ import annotations
@@ -63,15 +64,18 @@ class ContractNames:
     def _is_candidate_typo(self, word: str) -> bool:
         return len(word) >= MIN_WORD_LEN and word not in STOPWORDS and word not in self.corpus_words
 
-    def correct(self, preamble: str) -> NameFix:
+    def correct(self, preamble: str, document_id: str | None = None) -> NameFix:
+        """document_id: the contract the user selected; only its own names are then considered."""
+        names = (self.name_docs if document_id is None else
+                 {n: {document_id} for n, docs in self.name_docs.items() if document_id in docs})
         fixes: dict[str, str] = {}
         decided: set[str] = set()
         ambiguous: set[str] = set()
         for word in dict.fromkeys(_words(preamble)):
             if not self._is_candidate_typo(word):
                 continue
-            near = [n for n in self.name_docs if one_edit_apart(word, n) and _stem(n) != _stem(word)]
-            docs = set().union(*(self.name_docs[n] for n in near)) if near else set()
+            near = [n for n in names if one_edit_apart(word, n) and _stem(n) != _stem(word)]
+            docs = set().union(*(names[n] for n in near)) if near else set()
             if len(near) == 1 and len(docs) == 1:
                 fixes[word] = near[0]
                 decided |= docs

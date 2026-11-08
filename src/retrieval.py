@@ -193,15 +193,15 @@ class Index:
             return RetrievalOutput(passages=[], signals={}, routed_documents=[])
         preamble, question = split_query(query)
         correction, typo_suggestions = None, set()
-        if self.contract_names is not None and preamble and document_id is None:
-            fix = self.contract_names.correct(preamble)
+        if self.contract_names is not None and preamble:
+            fix = self.contract_names.correct(preamble, document_id)
             typo_suggestions = fix.ambiguous_documents
             if fix.corrections:
                 fixed = ContractNames.apply(preamble, fix.corrections)
-                fq = self.tok(fixed)
-                fs = self.doc_bm25.scores(fq)
+                fs = self.doc_bm25.scores(self.tok(fixed))
                 best = min(range(len(self.doc_ids)), key=lambda i: (-fs[i], self.doc_ids[i]))
-                if self.doc_ids[best] == fix.document_id:  # must also route to that contract
+                # A contract the user selected needs no confirmation; otherwise the name must route to it.
+                if document_id is not None or self.doc_ids[best] == fix.document_id:
                     preamble, query = fixed, f"Consider {fixed}; {question}"
                     correction = {"document_id": fix.document_id, "words": fix.corrections}
         if qcfg["mode"] == "split" and preamble:
