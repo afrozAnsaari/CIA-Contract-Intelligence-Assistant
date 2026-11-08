@@ -51,15 +51,22 @@ def make_tokenizer(text_cfg: dict):
 
 
 PREAMBLE_RE = re.compile(r"^\s*Consider\s+(?P<pre>.*?);\s*(?P<q>.+)$", re.IGNORECASE | re.DOTALL)
+_QUESTION_WORD = (r"(?:what|which|who|whom|whose|when|where|why|how|does|do|did|is|are|was|were"
+                  r"|can|could|will|would|shall|should|must|has|have)\b")
+# Same preamble with the ";" left out: the question starts at the first question word.
+# "Consider how/whether ..." is itself a question and names no contract, so it does not match.
+PREAMBLE_NO_SEMICOLON_RE = re.compile(
+    rf"^\s*Consider\s+(?!{_QUESTION_WORD}|whether\b)(?P<pre>.+?)[\s,.:\-–—]+(?P<q>{_QUESTION_WORD}.+)$",
+    re.IGNORECASE | re.DOTALL)
 
 
 def split_query(query: str) -> tuple[str, str]:
     """Split a CUAD-style query into (contract preamble, question).
 
-    Uses only the query string. If there is no "Consider ...;" preamble, the preamble
+    Uses only the query string. If there is no "Consider ..." preamble, the preamble
     is empty and the question is the whole query.
     """
-    m = PREAMBLE_RE.match(query)
+    m = PREAMBLE_RE.match(query) or PREAMBLE_NO_SEMICOLON_RE.match(query)
     if not m:
         return "", query.strip()
     return m.group("pre").strip(), m.group("q").strip()

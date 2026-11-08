@@ -46,6 +46,13 @@ DEFAULTS: dict[str, Any] = {
         # split mode only: if the query names no contract, abstain with a clarification
         # ("contract_not_identified" + suggestions) instead of routing to an arbitrary contract.
         "require_contract": False,
+        # require_contract only: if a query naming no contract matches no chunk of ANY contract at
+        # least this well (chunk_global_bm25_norm), abstain as "off_topic" with no suggestions.
+        # None disables the check.
+        "off_topic_threshold": None,
+        # split mode + routing only: correct one-letter typos in the "Consider ...;" contract name,
+        # reported to the user (src/typos.py).
+        "fix_contract_typos": False,
         # Ranking-query processing (the abstention signals always use the unmodified query):
         "drop_generic_terms": False,  # drop text.GENERIC_LEGAL_TERMS from the ranking query
         "expand": False,  # add src/expansion.py clause vocabulary to the ranking query
@@ -246,6 +253,10 @@ def config_fingerprint(cfg: dict) -> str:
         c.pop("reranker", None)  # a disabled reranker does not change results or fingerprints
     if not c.get("verifier", {}).get("enabled"):
         c.pop("verifier", None)  # same for a disabled verifier
+    # Only relabels queries that abstain anyway (no passages either way), so results are unchanged.
+    c["query"] = {k: v for k, v in c["query"].items() if k != "off_topic_threshold"}
+    if not c["query"].get("fix_contract_typos"):
+        c["query"].pop("fix_contract_typos", None)  # off => results and fingerprints unchanged
     return hashlib.sha256(json.dumps(c, sort_keys=True).encode()).hexdigest()[:16]
 
 

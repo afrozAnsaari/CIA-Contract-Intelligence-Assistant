@@ -30,7 +30,7 @@ def run_queries(pipeline: Pipeline, queries: list[Query]) -> list[dict]:
         rec = {
             "qid": q.qid, "query": q.query, "split": q.split, "answerable": q.answerable,
             "category": q.category, "signals": r.signals, "routed_documents": r.routed_documents,
-            "unresolved_contract": r.unresolved_contract,
+            "unresolved_contract": r.unresolved_contract, "off_topic": r.off_topic,
             "expansion_terms": {t: w for t, w in r.ranking_terms.items() if w < 1.0},
             "passages": [(p.document_id, p.start_offset, p.end_offset, p.score) for p in r.passages],
             "query_seconds": seconds,
@@ -111,7 +111,7 @@ def score(raw_ans: list[dict], raw_neg: list[dict], queries: dict[str, Query], d
                 offset_errors += 1
         d = decide(len(r["passages"]), r["signals"], cfg["abstention"])
         if r.get("unresolved_contract"):
-            d.reason = "contract_not_identified"
+            d.reason = "off_topic" if r.get("off_topic") else "contract_not_identified"
         bm25_abstained = d.abstained
         if r.get("verification") is not None:
             d.abstained, d.reason = apply_verification(d.abstained, d.reason, r["verification"],

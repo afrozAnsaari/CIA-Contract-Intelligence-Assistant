@@ -36,6 +36,14 @@ class SearchResult:
     contract_candidates: list[str] = field(default_factory=list)
     ranking_terms: dict = field(default_factory=dict)  # debug: ranking-query term -> weight
     verification: dict | None = None  # evidence-support verdict (only when the verifier is enabled)
+    contract_correction: dict | None = None  # {"document_id", "words": {typed: corrected}} if a typo was fixed
+
+    def correction_text(self) -> str:
+        """Human-readable note on a corrected contract name (shared by CLI and web app)."""
+        if not self.contract_correction:
+            return ""
+        words = ", ".join(f'"{t}" as "{c}"' for t, c in self.contract_correction["words"].items())
+        return f"Searched {self.contract_correction['document_id'].split('/')[-1]} (read {words})"
 
     def signal_text(self) -> str:
         """Human-readable abstention evidence (shared by CLI and web app)."""
@@ -49,8 +57,9 @@ class SearchResult:
 
     def to_dict(self) -> dict:
         d = dict(self.__dict__)
-        if d["verification"] is None:  # absent when the verifier is off => unchanged output
-            del d["verification"]
+        for k in ("verification", "contract_correction"):  # absent when unused => unchanged output
+            if d[k] is None:
+                del d[k]
         return d
 
 
@@ -113,7 +122,11 @@ class Pipeline:
         k = max(top_k, self.verifier.top_k) if self.verifier else top_k
         out = self.retrieve(query, k, document_id=doc_id)
         d = decide(len(out.passages), out.signals, self.cfg["abstention"])
-        if out.unresolved_contract:
+        if out.off_topic:
+            d.reason, d.signal = "off_topic", "chunk_global_bm25_norm"
+            d.value, d.threshold = out.signals[d.signal], float(self.cfg["query"]["off_topic_threshold"])
+            d.doc_value = d.doc_threshold = None
+        elif out.unresolved_contract:
             d.reason = "contract_not_identified"
         verification = None
         # Interactive search skips the model when its verdict cannot change the decision
@@ -132,5 +145,6 @@ class Pipeline:
                             signal_value=d.value, threshold=d.threshold, passages=passages,
                             config_name=self.cfg.get("name", ""), doc_signal_value=d.doc_value,
                             doc_threshold=d.doc_threshold, document_filter=doc_id,
-                            contract_candidates=out.contract_candidates, ranking_terms=out.ranking_terms,
-                            verification=verification)
+                            contract_candidates=out.contract_candidates if d.abstained else [],
+                            ranking_terms=out.ranking_terms, verification=verification,
+                            contract_correction=out.contract_correction)

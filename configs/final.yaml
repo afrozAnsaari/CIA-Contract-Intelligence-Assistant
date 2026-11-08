@@ -24,6 +24,9 @@ query:
   mode: split
   chunk_query: question
   require_contract: true
+  # Calibrated on TRAIN only: 30 distinct benchmark questions vs 14 absent_topic/off_domain negatives.
+  off_topic_threshold: 0.2130237512848674
+  fix_contract_typos: true
   drop_generic_terms: true
   expand: true
   expansion_weight: 0.5

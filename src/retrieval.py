@@ -25,6 +25,7 @@ from .config import index_fingerprint, resolve_path
 from .expansion import EXPANSION_FUNCTION_WORDS, expansion_phrases
 from .rerank import Reranker, Scorer, build_reranker
 from .text import GENERIC_LEGAL_TERMS, make_tokenizer, split_query, title_from_document_id, tokenize
+from .typos import ContractNames
 
 
 class BM25:
@@ -89,6 +90,8 @@ class RetrievalOutput:
     routed_documents: list[str] = field(default_factory=list)
     unresolved_contract: bool = False  # query names no contract and query.require_contract is on
     contract_candidates: list[str] = field(default_factory=list)  # suggestions when unresolved
+    off_topic: bool = False  # unresolved AND no chunk of any contract matches the query well enough
+    contract_correction: dict | None = None  # {"document_id", "words": {typed: corrected}} if a typo was fixed
     ranking_terms: dict[str, float] = field(default_factory=dict)  # debug: ranking term -> weight
     timings: dict[str, float] = field(default_factory=dict)  # rerank_seconds, n_reranked (when reranking)
 
@@ -141,6 +144,8 @@ class Index:
             dcfg = rcfg["dense"]
             self.encoder = encoder or DenseEncoder(dcfg["model_name"], dcfg["batch_size"])
             self.emb = self._load_or_encode([dcfg["passage_prefix"] + t for t in index_texts], use_cache)
+        self.contract_names = (ContractNames(documents) if cfg["query"].get("fix_contract_typos")
+                               and cfg["query"]["mode"] == "split" and self.doc_bm25 is not None else None)
         # Second stage (lazy: the model loads on the first query that has candidates).
         self.reranker: Reranker | None = build_reranker(cfg.get("reranker"), scorer=reranker_scorer)
 
@@ -177,7 +182,8 @@ class Index:
         If query.require_contract is on (split mode), a query whose text names no contract
         ("Consider ...;" preamble missing) and has no document_id is NOT routed to an arbitrary
         best-matching contract: it returns no passages, unresolved_contract=True and the top
-        routing candidates as suggestions.
+        routing candidates as suggestions. If query.off_topic_threshold is set and the query
+        also matches no chunk of any contract well enough, off_topic=True and no suggestions.
         """
         rcfg, qcfg = self.cfg["retrieval"], self.cfg["query"]
         if document_id is not None and document_id not in self.documents:
@@ -186,6 +192,18 @@ class Index:
             # No content terms (only stopwords/punctuation/non-Latin script): no evidence possible.
             return RetrievalOutput(passages=[], signals={}, routed_documents=[])
         preamble, question = split_query(query)
+        correction, typo_suggestions = None, set()
+        if self.contract_names is not None and preamble and document_id is None:
+            fix = self.contract_names.correct(preamble)
+            typo_suggestions = fix.ambiguous_documents
+            if fix.corrections:
+                fixed = ContractNames.apply(preamble, fix.corrections)
+                fq = self.tok(fixed)
+                fs = self.doc_bm25.scores(fq)
+                best = min(range(len(self.doc_ids)), key=lambda i: (-fs[i], self.doc_ids[i]))
+                if self.doc_ids[best] == fix.document_id:  # must also route to that contract
+                    preamble, query = fixed, f"Consider {fixed}; {question}"
+                    correction = {"document_id": fix.document_id, "words": fix.corrections}
         if qcfg["mode"] == "split" and preamble:
             routing_q = preamble
             chunk_q = question if qcfg["chunk_query"] == "question" else query
@@ -194,6 +212,7 @@ class Index:
         signals: dict[str, float] = {}
         mask = np.ones(len(self.chunks), dtype=bool)
         routed: list[str] = []
+        suggestions: list[str] = []
 
         if document_id is not None:
             routed = [document_id]
@@ -204,9 +223,17 @@ class Index:
             ub = self.doc_bm25.upper_bound(rq)
             order = sorted(range(len(self.doc_ids)), key=lambda i: (-ds[i], self.doc_ids[i]))
             if qcfg["mode"] == "split" and qcfg.get("require_contract") and not preamble:
-                cands = [self.doc_ids[i] for i in order[:3] if ds[i] > 0]
-                return RetrievalOutput(passages=[], signals={}, routed_documents=[],
-                                       unresolved_contract=True, contract_candidates=cands)
+                off_topic, unresolved_signals = False, {}
+                if qcfg.get("off_topic_threshold") is not None:
+                    gq = self.tok(query)
+                    gub = self.bm25.upper_bound(gq)
+                    relevance = float(self.bm25.scores(gq).max() / gub) if gub > 0 and self.chunks else 0.0
+                    unresolved_signals["chunk_global_bm25_norm"] = relevance
+                    off_topic = relevance < float(qcfg["off_topic_threshold"])
+                cands = [] if off_topic else [self.doc_ids[i] for i in order[:3] if ds[i] > 0]
+                return RetrievalOutput(passages=[], signals=unresolved_signals, routed_documents=[],
+                                       unresolved_contract=True, contract_candidates=cands, off_topic=off_topic)
+            suggestions = [self.doc_ids[i] for i in order if self.doc_ids[i] in typo_suggestions][:3]
             top = [i for i in order[: int(rcfg["doc_routing"]["top_n_docs"])] if ds[i] > 0]
             signals["doc_bm25_norm"] = float(ds[order[0]] / ub) if ub > 0 and len(order) else 0.0
             if top:
@@ -287,7 +314,7 @@ class Index:
             passages = [self._refine(p, rank_tokens, rank_weights) for p in passages]
         return RetrievalOutput(passages=passages, signals=signals, routed_documents=routed,
                                ranking_terms={t: float(rank_weights.get(t, 1.0)) for t in rank_tokens},
-                               timings=timings)
+                               timings=timings, contract_candidates=suggestions, contract_correction=correction)
 
     # -- ranking query & passage refinement --------------------------------------------------
     def _ranking_terms(self, chunk_q: str, question: str) -> tuple[list[str], dict[str, float]]:

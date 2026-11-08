@@ -169,6 +169,68 @@ def test_evaluation_records_contract_not_identified(tiny):
     assert {r["abstention_reason"] for r in neg} == {"contract_not_identified"}  # fixture negatives name no contract
 
 
+# --- off-topic gate (no contract named, nothing relevant in any contract) ------------------
+OFF_TOPIC = {**SPLIT, "query.require_contract": True, "query.off_topic_threshold": 0.05}
+GIBBERISH = "zorblax quintessor flumbridge"
+GOVERNING = "What is the governing law for this contract?"
+
+
+def test_off_topic_query_has_no_suggestions(tiny):
+    cfg, ds = tiny
+    r = Pipeline(apply_overrides(cfg, OFF_TOPIC), ds.documents).search(GIBBERISH, 3)
+    assert r.abstained and r.abstention_reason == "off_topic"
+    assert r.passages == [] and r.contract_candidates == []
+    assert r.signal == "chunk_global_bm25_norm" and r.signal_value == 0.0 and r.threshold == 0.05
+    assert "chunk_global_bm25_norm" in r.signal_text()
+
+
+def test_relevant_unnamed_query_still_asks_which_contract(tiny):
+    cfg, ds = tiny
+    r = Pipeline(apply_overrides(cfg, OFF_TOPIC), ds.documents).search(GOVERNING, 3)
+    assert r.abstained and r.abstention_reason == "contract_not_identified" and r.contract_candidates
+
+
+def test_off_topic_threshold_equality_is_not_off_topic(tiny):
+    cfg, ds = tiny
+    base = Pipeline(apply_overrides(cfg, OFF_TOPIC), ds.documents).retrieve(GOVERNING, 3)
+    value = base.signals["chunk_global_bm25_norm"]
+    at = Pipeline(apply_overrides(cfg, {**OFF_TOPIC, "query.off_topic_threshold": value}), ds.documents)
+    assert not at.retrieve(GOVERNING, 3).off_topic
+    above = Pipeline(apply_overrides(cfg, {**OFF_TOPIC, "query.off_topic_threshold": value + 1e-6}), ds.documents)
+    assert above.retrieve(GOVERNING, 3).off_topic
+
+
+def test_off_topic_gate_only_applies_when_no_contract_is_given(tiny):
+    cfg, ds = tiny
+    p = Pipeline(apply_overrides(cfg, {**OFF_TOPIC, "query.off_topic_threshold": 0.99}), ds.documents)
+    assert p.search(GOVERNING, 3).abstention_reason == "off_topic"  # gate active at this threshold
+    assert p.search(GOVERNING, 3, document="AlphaCo").passages
+    named = "Consider the License Agreement between AlphaCo Inc. and Gamma LLC; " + GOVERNING
+    assert p.search(named, 3).passages
+
+
+def test_off_topic_gate_off_by_default(tiny):
+    cfg, ds = tiny
+    p = Pipeline(apply_overrides(cfg, {**SPLIT, "query.require_contract": True}), ds.documents)
+    r = p.search(GIBBERISH, 3)
+    assert r.abstention_reason == "contract_not_identified" and "chunk_global_bm25_norm" not in p.retrieve(GIBBERISH, 3).signals
+
+
+def test_evaluation_records_off_topic_reason(tiny):
+    from src.evaluation import evaluate
+    cfg, ds = tiny
+    res = evaluate(apply_overrides(cfg, {**OFF_TOPIC, "query.off_topic_threshold": 0.99}), ds, "train")
+    neg = [r for r in res["per_query"] if not r["answerable"]]
+    assert neg and all(r["abstained"] for r in neg)
+    assert {r["abstention_reason"] for r in neg} == {"off_topic"}
+
+
+def test_off_topic_threshold_does_not_change_config_fingerprint(tiny):
+    from src.config import config_fingerprint
+    cfg, _ = tiny
+    assert config_fingerprint(apply_overrides(cfg, {"query.off_topic_threshold": 0.5})) == config_fingerprint(cfg)
+
+
 # --- document filter must not pass vacuously ---------------------------------------------
 def _split_pipe(cfg, ds, **extra):
     return Pipeline(apply_overrides(cfg, {**SPLIT, "query.require_contract": True, **extra}), ds.documents)

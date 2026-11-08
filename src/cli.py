@@ -79,6 +79,8 @@ def print_result(res, as_json: bool) -> None:
     print(f"Query: {res.query}")
     if res.document_filter:
         print(f"Restricted to contract: {res.document_filter}")
+    if res.contract_correction:
+        print(res.correction_text())
     if res.abstention_reason == "contract_not_identified":
         print("ABSTAINED: the question does not name a contract, so no contract was assumed.")
         print("Name it in the query (\"Consider the <Agreement> between <A> and <B>; <question>\") "
@@ -93,6 +95,8 @@ def print_result(res, as_json: bool) -> None:
     if res.abstained:
         print(f"ABSTAINED: no sufficiently relevant evidence found "
               f"(reason={res.abstention_reason}; {res.signal_text()})")
+        for c in res.contract_candidates:
+            print(f"  Did you mean: {c}")
     else:
         print(f"Answered with {len(res.passages)} passage(s)  ({res.signal_text()})")
     for p in res.passages:

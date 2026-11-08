@@ -177,7 +177,10 @@ evidence score and threshold, followed by ranked passages: rank, score, document
 **Name or select the contract.** With the final configuration, a question that doesn't name a
 contract abstains with reason `contract_not_identified` and lists the three closest contracts. If
 the contract is ambiguous, name it in the question or select it with `--document` (or with the
-sidebar *Contract* selector in the app).
+sidebar *Contract* selector in the app). A question that names no contract and matches no passage in
+any contract abstains with reason `off_topic` instead, with no contract suggestions. A one-letter
+typo in a contract name ("Western Cooper") is corrected when it can only mean one contract, and the
+answer says so.
 
 ## Deployment (Render)
 

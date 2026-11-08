@@ -18,6 +18,8 @@ Signals (none of them is a probability):
                     preamble_bm25_norm < doc_threshold (contract identity not confirmed) OR
                     chunk_bm25_norm < threshold (question-only answerability). Jointly calibrated.
   doc_bm25_norm   : same normalisation at document-routing level
+  chunk_global_bm25_norm : chunk_bm25_norm over the chunks of ALL contracts, for a query that names
+                    no contract. Used only by the query.off_topic_threshold check (retrieval.py).
   dense_max_cos   : best cosine similarity (dense / hybrid only), in [-1, 1]
   doc_and_chunk   : two-part rule (needs doc routing): abstain iff
                     doc_bm25_norm < doc_threshold  OR  chunk_bm25_norm < threshold.

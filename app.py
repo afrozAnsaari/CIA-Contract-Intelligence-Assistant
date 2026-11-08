@@ -74,6 +74,12 @@ def main() -> None:
     st.markdown(f"**Query:** {res.query}")
     if res.document_filter:
         st.caption(f"Restricted to contract: {res.document_filter}")
+    if res.contract_correction:
+        st.info(res.correction_text())
+    if res.abstention_reason == "off_topic":
+        st.warning(f"**Abstained - not related to the indexed contracts.** Nothing in them matches this "
+                   f"question ({res.signal_text()}).")
+        return
     if res.abstention_reason == "contract_not_identified":
         st.warning("**Abstained - which contract?** The question does not name a contract, so none was "
                    "assumed. Name it in the question (\"Consider the <Agreement> between <A> and <B>; "
@@ -84,6 +90,8 @@ def main() -> None:
     if res.abstained:
         st.warning(f"**Abstained** - no sufficiently relevant evidence in the indexed contracts "
                    f"(reason: {res.abstention_reason}; {res.signal_text()}).")
+        if res.contract_candidates:
+            st.markdown("Did you mean:\n" + "\n".join(f"- `{c}`" for c in res.contract_candidates))
         return
     st.success(f"Found {len(res.passages)} passage(s)  ({res.signal_text()})")
     for p in res.passages:
