@@ -210,6 +210,9 @@ Notes:
 - The optional reranker and LLM verifier don't fit in the free tier's 512 MB and aren't
   installed by `requirements.txt`; the final configuration doesn't use them.
 - Streamlit's server settings are in [`.streamlit/config.toml`](.streamlit/config.toml).
+- The numbers on the page (test metrics with 95% bootstrap intervals, the train-split component
+  ablation and the reranker comparison) are read from `artifacts/showcase/summary.json`. Regenerate it
+  with `python scripts/build_showcase.py` after any new evaluation; it never runs the test split itself.
 
 **Option C: Docker image.** The [`Dockerfile`](Dockerfile) builds the same app as a container
 (multi-stage, Python 3.13-slim pinned by digest, non-root user, built-in health check).

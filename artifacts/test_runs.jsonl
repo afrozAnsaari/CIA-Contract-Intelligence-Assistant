@@ -7,3 +7,4 @@
 {"run": 7, "config_name": "exp6_cross_encoder", "config_fingerprint": "1b09d5dce1822a2a", "output": "/home/afrozdebian/coding/JioStar/CIA/artifacts/eval/cmp_test_C_cross_encoder", "timestamp": "2026-11-06T06:50:22+00:00"}
 {"run": 8, "config_name": "exp7_gte_reranker", "config_fingerprint": "0db19cf658ee2508", "output": "/home/afrozdebian/coding/JioStar/CIA/artifacts/eval/cmp_test_D_gte_reranker", "timestamp": "2026-11-06T06:59:23+00:00"}
 {"run": 9, "config_name": "final_v4", "config_fingerprint": "8f6d2afd50a4819e", "output": "/home/afrozdebian/coding/JioStar/CIA/artifacts/eval/final_v4_test", "timestamp": "2026-11-06T07:15:31+00:00"}
+{"run": 10, "config_name": "final_v4", "config_fingerprint": "86a0d41679bc4c7e", "output": "/home/afrozdebian/projects/coding/CIA/artifacts/eval/final_v4_test_per_query", "timestamp": "2026-11-29T14:08:33+00:00"}

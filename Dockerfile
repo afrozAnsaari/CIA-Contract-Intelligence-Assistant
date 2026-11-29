@@ -47,6 +47,8 @@ COPY --chown=app:app configs ./configs
 COPY --chown=app:app data/raw ./data/raw
 COPY --chown=app:app data/unanswerable_queries.json ./data/
 COPY --chown=app:app src ./src
+# Evaluation numbers the page displays (built by scripts/build_showcase.py).
+COPY --chown=app:app artifacts/showcase ./artifacts/showcase
 COPY --chown=app:app app.py ./
 
 USER app

@@ -1,0 +1,194 @@
+{
+  "test": {
+    "n_answerable": 54,
+    "n_unanswerable": 7,
+    "final": {
+      "precision@1": 0.2638390997551295,
+      "recall@1": 0.5880362359348879,
+      "precision@5": 0.10105670326248911,
+      "recall@5": 0.7821015230525601,
+      "recall@64": 0.9612139917695474,
+      "abstention": {
+        "n_answerable": 54,
+        "n_unanswerable": 7,
+        "false_abstentions": 1,
+        "false_abstention_rate": 0.018518518518518517,
+        "correct_abstentions": 7,
+        "correct_abstention_rate": 1.0,
+        "failures_to_abstain": 0,
+        "failure_to_abstain_rate": 0.0,
+        "balanced_accuracy": 0.9907407407407407,
+        "confusion_matrix": {
+          "answerable_answered": 53,
+          "answerable_abstained": 1,
+          "unanswerable_answered": 0,
+          "unanswerable_abstained": 7
+        },
+        "answer_precision": 1.0,
+        "answer_recall": 0.9814814814814815
+      },
+      "offset_errors": 0,
+      "mean_query_ms": 0.664714803115501,
+      "peak_rss_mib": 55.3
+    },
+    "baseline": {
+      "precision@1": 0.0031888735208237284,
+      "recall@1": 0.018518518518518517,
+      "precision@5": 0.0074891134577433904,
+      "recall@5": 0.12775758702382425,
+      "recall@64": 0.3778510943612868,
+      "abstention": {
+        "n_answerable": 54,
+        "n_unanswerable": 7,
+        "false_abstentions": 3,
+        "false_abstention_rate": 0.05555555555555555,
+        "correct_abstentions": 7,
+        "correct_abstention_rate": 1.0,
+        "failures_to_abstain": 0,
+        "failure_to_abstain_rate": 0.0,
+        "balanced_accuracy": 0.9722222222222222
+      },
+      "offset_errors": 0
+    },
+    "ci95": {
+      "recall@1": [
+        0.46577533745488925,
+        0.7046972097641011
+      ],
+      "recall@5": [
+        0.675185343168387,
+        0.8765550996895418
+      ],
+      "precision@1": [
+        0.1990008756025824,
+        0.33373146648858026
+      ],
+      "precision@5": [
+        0.07228591358480722,
+        0.1357252745037777
+      ]
+    },
+    "test_runs_logged": 10
+  },
+  "ablation_train": [
+    {
+      "variant": "Final configuration (all components)",
+      "overrides": {},
+      "recall@1": 0.5508004068703231,
+      "recall@5": 0.809531818657767,
+      "precision@5": 0.10489694808360421,
+      "false_abstentions": 3,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    },
+    {
+      "variant": "\u2212 contract routing (rank chunks of all 29 contracts)",
+      "overrides": {
+        "retrieval.doc_routing.enabled": false
+      },
+      "recall@1": 0.05120532051787374,
+      "recall@5": 0.19632620012183777,
+      "precision@5": 0.026210477868731107,
+      "false_abstentions": 3,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    },
+    {
+      "variant": "\u2212 question-only ranking (rank with the full query incl. preamble)",
+      "overrides": {
+        "query.chunk_query": "full"
+      },
+      "recall@1": 0.013121181061202651,
+      "recall@5": 0.2953127093548563,
+      "precision@5": 0.03596405565471141,
+      "false_abstentions": 3,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    },
+    {
+      "variant": "\u2212 generic-term dropping",
+      "overrides": {
+        "query.drop_generic_terms": false
+      },
+      "recall@1": 0.5023811048778757,
+      "recall@5": 0.7471178514341732,
+      "precision@5": 0.09410745937500616,
+      "false_abstentions": 3,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    },
+    {
+      "variant": "\u2212 query expansion",
+      "overrides": {
+        "query.expand": false
+      },
+      "recall@1": 0.4064389617154442,
+      "recall@5": 0.6648079594302695,
+      "precision@5": 0.09171711698912562,
+      "false_abstentions": 5,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    },
+    {
+      "variant": "\u2212 overlap trimming (keep overlapping passages)",
+      "overrides": {
+        "retrieval.overlap_policy": "keep"
+      },
+      "recall@1": 0.5508004068703231,
+      "recall@5": 0.809531818657767,
+      "precision@5": 0.10489694808360421,
+      "false_abstentions": 3,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    },
+    {
+      "variant": "\u2212 contract-name typo correction",
+      "overrides": {
+        "query.fix_contract_typos": false
+      },
+      "recall@1": 0.5508004068703231,
+      "recall@5": 0.809531818657767,
+      "precision@5": 0.10489694808360421,
+      "false_abstentions": 3,
+      "correct_abstentions": 28,
+      "n_answerable": 140,
+      "n_unanswerable": 28
+    }
+  ],
+  "second_stage_test": [
+    {
+      "variant": "BM25 only (final)",
+      "recall@1": 0.5880362359348879,
+      "recall@5": 0.7821015230525601,
+      "mean_query_ms": 0.664714803115501,
+      "peak_rss_mib": 55.3
+    },
+    {
+      "variant": "+ MiniLM cross-encoder reranker",
+      "recall@1": 0.4373329305689451,
+      "recall@5": 0.7206794344696009,
+      "mean_query_ms": 669.1068445410058,
+      "peak_rss_mib": 871.3
+    },
+    {
+      "variant": "+ GTE reranker",
+      "recall@1": 0.4269700227252647,
+      "recall@5": 0.6855174510824443,
+      "mean_query_ms": 8856.516836344408,
+      "peak_rss_mib": 1418.0
+    },
+    {
+      "variant": "+ LLM verifier (rescue)",
+      "recall@1": 0.5880362359348879,
+      "recall@5": 0.7821015230525601,
+      "mean_query_ms": 31566.240577894925,
+      "peak_rss_mib": 2571.4
+    }
+  ]
+}

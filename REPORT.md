@@ -1468,7 +1468,7 @@ final configuration and the three experimental second stages, and was then promo
 `configs/final.yaml`. No code, threshold or setting was changed in response to any test result:
 the promoted file has exactly the settings that were tested (§14.5).
 
-### 14.1 Test runs #4–#9
+### 14.1 Test runs #4–#10
 
 `artifacts/test_runs.jsonl`; all on the same 54 answerable / 7 unanswerable test queries, with the
 train-calibrated threshold 0.2739 taken from the config (never re-calibrated on test):
@@ -1481,6 +1481,7 @@ train-calibrated threshold 0.2739 taken from the config (never re-calibrated on 
 | 7 | 12:20:22 | `exp6_cross_encoder` (MiniLM) | `1b09d5dc…` | `cmp_test_C_cross_encoder` | reporting run, rejected on train (§12) |
 | 8 | 12:29:23 | `exp7_gte_reranker` | `0db19cf6…` | `cmp_test_D_gte_reranker` | reporting run, rejected on train (§13) |
 | 9 | 12:45:31 | `final_v4` (promoted `configs/final.yaml`) | `8f6d2afd…` | `final_v4_test` | confirmation of the promoted file: top-1 changed on 0/61 queries, all metrics identical to #5 |
+| 10 | 2026-11-29 19:38:33 | `final_v4` (same `configs/final.yaml`) | `86a0d416…` | `final_v4_test_per_query` | reporting only: per-query rows for the bootstrap confidence intervals shown in the app (`scripts/build_showcase.py`); every metric identical to #9. The fingerprint differs only because the loader now fills in later-added defaults (as for #4). No decision depends on it |
 
 **Run #4 reproduces run #2 exactly:** top-1 passage changed on 0/61 queries and every metric is
 identical. Its fingerprint differs from run #2's (`3254f317…`) only because the config loader

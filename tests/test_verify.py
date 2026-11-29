@@ -273,7 +273,7 @@ def _fake_llama(monkeypatch, *, fail_load=False, chunks=("{}",), delay=0.0):
                 yield {"choices": [{"delta": {"content": c}}]}
 
     monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=FakeLlama))
-    import huggingface_hub
+    huggingface_hub = pytest.importorskip("huggingface_hub")  # optional `verify` extra
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *a, **k: __file__)
     return made
 

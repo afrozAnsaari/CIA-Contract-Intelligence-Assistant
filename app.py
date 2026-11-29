@@ -7,13 +7,18 @@ Config path can be overridden with the CIA_CONFIG environment variable.
 from __future__ import annotations
 
 import html
+import json
 import os
+import time
+from pathlib import Path
 
 import streamlit as st
 
 from src.pipeline import DISCLAIMER, Pipeline, PipelineError
 
 CONFIG = os.environ.get("CIA_CONFIG", "configs/final.yaml")
+# Evaluation numbers shown on the page; regenerate with `python scripts/build_showcase.py`.
+SUMMARY_PATH = Path(__file__).resolve().parent / "artifacts" / "showcase" / "summary.json"
 
 # Human-readable titles mapping raw SEC EDGAR / CUAD filenames to clean display names
 CONTRACT_PRETTY_NAMES: dict[str, str] = {
@@ -57,7 +62,7 @@ def pretty_doc_name(doc_id: str) -> str:
 
 PRESETS = [
     {
-        "label": "-- Or choose a pre-loaded recruiter demo --",
+        "label": "-- Choose an example, or type your own question below --",
         "query": "",
         "description": "Select an interactive demo scenario below, or type your own question.",
     },
@@ -67,14 +72,14 @@ PRESETS = [
         "description": "Routes to the Papa John's contract and retrieves the exact Delaware governing law clause.",
     },
     {
-        "label": "💊 Sucampo Pharma: Sublicensing Rights",
-        "query": "Consider the Strategic Alliance Agreement between Sucampo Pharmaceuticals, Inc., Sucampo Pharma Europe, Ltd. and R-Tech Ueno, Ltd.; What restrictions apply to sublicensing?",
-        "description": "Extracts the exact sublicensing restriction provisions across complex commercial terms.",
+        "label": "💊 Sucampo Pharma: Liability Cap",
+        "query": "Consider the Strategic Alliance Agreement between Sucampo Pharmaceuticals, Inc., Sucampo Pharma, LLC, and R-Tech Ueno, Ltd.; Is there a cap on liability under this contract?",
+        "description": "Routes to the Sucampo contract and returns its limitation-of-liability clause as the top passage.",
     },
     {
-        "label": "⛽ PennTex Midstream: Term & Termination",
-        "query": "Consider the Gas Transportation Agreement between PennTex North Louisiana Operating, LLC and Indigo Minerals LLC; What are the primary term provisions?",
-        "description": "Retrieves the primary term duration clauses with character-level accuracy.",
+        "label": "⛽ PennTex Midstream: Expiration Date",
+        "query": "Consider the Gas Transportation Agreement between PennTex North Louisiana Operating, LLC and MRD Operating LLC; What is the expiration date of this contract?",
+        "description": "Returns the clause that sets how long the gas transportation agreement runs.",
     },
     {
         "label": "🔤 Fuzzy Typo Correction: 'Western Cooper'",
@@ -82,14 +87,19 @@ PRESETS = [
         "description": "Demonstrates automatic contract name fuzzy correction ('Western Cooper' -> 'Western Copper').",
     },
     {
-        "label": "🛡️ Hallucination Guard: Out-of-Domain Abstention",
+        "label": "🛡️ Off-topic question: refuses",
         "query": "Who won the 2018 FIFA World Cup in Russia?",
-        "description": "Demonstrates calibrated BM25 threshold safely refusing to answer off-topic queries.",
+        "description": "A question unrelated to the contracts scores below the calibrated threshold, so nothing is returned.",
     },
     {
-        "label": "🚫 Absent Topic Abstention: Cryptocurrency Settlement",
+        "label": "🚫 Clause no contract has: refuses",
         "query": "What cryptocurrency or blockchain token is used to settle payments under this contract?",
-        "description": "Refuses to guess when a clause is absent from commercial contracts.",
+        "description": "None of the 29 contracts mentions cryptocurrency, so the question scores below the off-topic threshold and nothing is returned.",
+    },
+    {
+        "label": "📋 No contract named: asks which one",
+        "query": "What is the governing law for this contract?",
+        "description": "Every contract has a governing-law clause, so without a contract name it refuses to guess and lists the closest contracts.",
     },
 ]
 
@@ -99,20 +109,57 @@ def get_pipeline(config_path: str) -> Pipeline:
     return Pipeline.from_config(config_path)
 
 
+@st.cache_data
+def load_summary() -> dict | None:
+    try:
+        return json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def run_query(pipeline: Pipeline, query: str, top_k: int, document: str | None = None):
     """Thin wrapper (kept separate so tests can exercise the UI path without a browser)."""
     return pipeline.search(query, top_k=top_k, document=document)
 
 
+def render_headline(summary: dict | None) -> None:
+    """Headline numbers, read from artifacts/showcase/summary.json so they match the evaluation."""
+    if not summary:
+        st.caption("Evaluation summary not found: run `python scripts/build_showcase.py`.")
+        return
+    t = summary["test"]
+    f, b, a = t["final"], t["baseline"], t["final"]["abstention"]
+    lo, hi = t["ci95"]["recall@5"]
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Test Recall@5", f"{f['recall@5']:.0%}",
+              f"+{(f['recall@5'] - b['recall@5']) * 100:.0f} pts vs baseline ({b['recall@5']:.0%})",
+              help=f"Share of the correct clause text found in the top 5 passages. "
+                   f"95% bootstrap CI {lo:.0%}–{hi:.0%} over {t['n_answerable']} answerable test questions.")
+    m2.metric("Unanswerable questions refused", f"{a['correct_abstentions']}/{t['n_unanswerable']}",
+              f"{a['false_abstentions']}/{t['n_answerable']} answerable wrongly refused", delta_color="off")
+    m3.metric("Mean query time", f"{f['mean_query_ms']:.2f} ms", "CPU only, index in memory", delta_color="off")
+    m4.metric("Peak memory", f"{f['peak_rss_mib']:.0f} MB", "fits a 512 MB free instance", delta_color="off")
+    st.caption(
+        f"Test split: {t['n_answerable']} answerable + {t['n_unanswerable']} unanswerable questions, a small sample "
+        f"(Recall@5 95% CI {lo:.0%}–{hi:.0%}). The split was evaluated {t['test_runs_logged']} times during "
+        "development, so these are optimistic estimates; details in the Benchmarks tab."
+    )
+
+
+def _open_in_explorer(document_id: str, start: int, end: int) -> None:
+    st.session_state["browse_doc"] = document_id
+    st.session_state["browse_span"] = (document_id, start, end)
+    st.session_state["explorer_hint"] = document_id
+
+
 def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> None:
     """Interactive search tab. Its early `return`s end only this function, so the other tabs still render."""
-    # Recruiter showcase selectbox
     preset_labels = [p["label"] for p in PRESETS]
     selected_preset_label = st.selectbox(
-        "💡 Recruiter Showcase (1-Click Interactive Demos):",
+        "💡 Example queries",
         preset_labels,
         index=0,
-        help="Select a scenario to populate an example query demonstrating retrieval, typo tolerance, or abstention."
+        help="Pick an example to fill in the question: normal retrieval, typo tolerance, or a refusal."
     )
     selected_preset = next(p for p in PRESETS if p["label"] == selected_preset_label)
 
@@ -130,21 +177,40 @@ def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> N
         )
         submitted = st.form_submit_button("Search Evidence", type="primary")
 
-    if not submitted:
-        return
+    with st.expander("ℹ️ Why do I have to name the contract?"):
+        st.markdown(
+            "Most questions (\"What is the governing law?\") are asked of a **specific** contract, and all 29 "
+            "contracts contain a clause that would match. Without the contract's name the system would have to "
+            "guess which one you mean, so it refuses instead and suggests the closest contracts. Name it in the "
+            "question (`Consider the <Agreement> between <A> and <B>; <question>`, small typos are corrected) or "
+            "pick it under **Contract Target** in the sidebar."
+        )
 
-    if not query.strip():
-        st.warning("Please enter a question.")
-        return
+    if submitted:
+        if not query.strip():
+            st.warning("Please enter a question.")
+            return
+        try:
+            t0 = time.perf_counter()
+            res = run_query(pipeline, query, top_k, document)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+        except PipelineError as e:
+            st.error(str(e))
+            return
+        except Exception as e:  # pragma: no cover
+            st.error(f"Search failed ({type(e).__name__}).")
+            return
+        # Kept so the results survive the rerun when a result's button is clicked.
+        st.session_state["last_search"] = (res, elapsed_ms)
+        st.session_state.pop("explorer_hint", None)
 
-    try:
-        res = run_query(pipeline, query, top_k, document)
-    except PipelineError as e:
-        st.error(str(e))
+    if "last_search" not in st.session_state:
         return
-    except Exception as e:  # pragma: no cover
-        st.error(f"Search failed ({type(e).__name__}).")
-        return
+    res, elapsed_ms = st.session_state["last_search"]
+
+    if st.session_state.get("explorer_hint"):
+        st.info(f"Opened **{pretty_doc_name(st.session_state['explorer_hint'])}** with the passage highlighted: "
+                "switch to the **📄 Contract Explorer** tab above.")
 
     st.markdown(f"**Query:** {res.query}")
     if res.document_filter:
@@ -154,15 +220,15 @@ def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> N
 
     if res.abstention_reason == "off_topic":
         st.warning(
-            f"🛡️ **Abstained — Off-Topic Query Detected**  \n"
+            f"🛡️ **Refused: off-topic question** ({elapsed_ms:.2f} ms)  \n"
             f"Nothing in the indexed contracts matches this question ({res.signal_text()}).  \n"
-            "*CIA's calibrated threshold protects against hallucinations by refusing to guess on unrelated topics.*"
+            "*The score is below a threshold calibrated on the train split, so no passage is returned.*"
         )
         return
 
     if res.abstention_reason == "contract_not_identified":
         st.warning(
-            "📋 **Abstained — Which contract?**  \n"
+            f"📋 **Refused: which contract?** ({elapsed_ms:.2f} ms)  \n"
             "The question does not name a contract, and none was selected in the sidebar. "
             "Name it in the question (`Consider the <Agreement> between <A> and <B>; <question>`) or select a contract from the sidebar."
         )
@@ -174,21 +240,21 @@ def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> N
 
     if res.abstained:
         st.warning(
-            f"🛡️ **Abstained — Insufficient Evidence**  \n"
-            f"No sufficiently relevant evidence found in the indexed contracts (reason: `{res.abstention_reason}`; {res.signal_text()}).  \n"
-            "*CIA abstains when evidence confidence is below the train-calibrated threshold to ensure audit reliability.*"
+            f"🛡️ **Refused: not enough evidence** ({elapsed_ms:.2f} ms)  \n"
+            f"No passage scored above the train-calibrated threshold (reason: `{res.abstention_reason}`; {res.signal_text()}).  \n"
+            "*Returning nothing is safer than returning a weak match the reader might trust.*"
         )
         if res.contract_candidates:
             st.markdown("Did you mean:\n" + "\n".join(f"- `{pretty_doc_name(c)}`" for c in res.contract_candidates))
         return
 
-    st.success(f"✅ Found {len(res.passages)} passage(s)  ({res.signal_text()})")
+    st.success(f"✅ Found {len(res.passages)} passage(s) in {elapsed_ms:.2f} ms  ({res.signal_text()})")
 
     for p in res.passages:
         with st.container(border=True):
             c_rank, c_score, c_offsets = st.columns([1, 2, 2])
             c_rank.markdown(f"### Rank #{p['rank']}")
-                
+
             rr = (f" • rerank `{p['rerank_score']:.4f}`" if p.get("rerank_score") is not None else "")
             bm25_r = f"BM25 rank {p['bm25_rank']}" if "bm25_rank" in p else ""
             c_score.metric("Evidence Score", f"{p['score']:.4f}", f"{bm25_r}{rr}")
@@ -199,7 +265,6 @@ def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> N
             st.markdown(f"**Contract:** `{pretty_doc_name(p['document_id'])}`")
             st.text(p["text"])
 
-            # Verifiable surrounding context preview
             full_doc = pipeline.documents.get(p["document_id"], "")
             if full_doc:
                 with st.expander("🔍 View surrounding context in source document (±250 characters)"):
@@ -214,6 +279,156 @@ def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> N
                         f"{html.escape(after)}...",
                         unsafe_allow_html=True
                     )
+                st.button("📄 Open in Contract Explorer", key=f"open_{p['rank']}", on_click=_open_in_explorer,
+                          args=(p["document_id"], p["start_offset"], p["end_offset"]))
+
+
+def render_contract_viewer(text: str, span: tuple[int, int] | None) -> None:
+    """Whole contract in a scrollable box; a highlighted span is scrolled into view."""
+    if span:
+        s, e = span
+        body = (f"{html.escape(text[:s])}<mark id='hit'>{html.escape(text[s:e])}</mark>{html.escape(text[e:])}")
+    else:
+        body = html.escape(text)
+    # Contract text is HTML-escaped above, so only our own markup reaches the iframe.
+    st.iframe(
+        "<style>"
+        "#box{height:560px;overflow-y:auto;white-space:pre-wrap;font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;"
+        "padding:14px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;color:#1a1a1a;box-sizing:border-box}"
+        "mark{background:#ffeb3b;color:#000;padding:1px 0;border-radius:2px}"
+        "</style>"
+        f"<div id='box'>{body}</div>"
+        "<script>const h=document.getElementById('hit');"
+        "if(h){const b=document.getElementById('box');b.scrollTop=h.offsetTop-b.clientHeight/3;}</script>",
+        height=580,
+    )
+
+
+def render_explorer_tab(pipeline: Pipeline) -> None:
+    st.subheader("Indexed Commercial Contracts")
+    st.markdown("Read any of the 29 SEC EDGAR contracts in full. **Open in Contract Explorer** on a search "
+                "result brings you here with that passage highlighted.")
+    docs = sorted(pipeline.documents)
+    if st.session_state.get("browse_doc") not in pipeline.documents:
+        st.session_state["browse_doc"] = docs[0]
+    browse_doc = st.selectbox(
+        "Select contract to inspect:", docs, key="browse_doc",
+        format_func=lambda d: f"{pretty_doc_name(d)} ({d.split('/')[-1]})"
+    )
+    doc_text = pipeline.documents[browse_doc]
+    b1, b2, b3 = st.columns(3)
+    b1.metric("Total Characters", f"{len(doc_text):,}")
+    b2.metric("Approx. Word Count", f"{len(doc_text.split()):,}")
+    b3.metric("Indexed Chunks", f"{sum(1 for c in pipeline.index.chunks if c.document_id == browse_doc)}")
+
+    stored = st.session_state.get("browse_span")
+    span = (stored[1], stored[2]) if stored and stored[0] == browse_doc else None
+    if span:
+        st.info(f"Highlighted: characters [{span[0]:,}, {span[1]:,}) from your last search.")
+    render_contract_viewer(doc_text, span)
+
+
+def render_benchmarks_tab(summary: dict | None) -> None:
+    st.subheader("How well does it work?")
+    if not summary:
+        st.warning("Evaluation summary not found: run `python scripts/build_showcase.py`.")
+        return
+    t = summary["test"]
+    f, b = t["final"], t["baseline"]
+    fa, ba = f["abstention"], b["abstention"]
+    ci = t["ci95"]
+    rng = lambda k: f"{ci[k][0]:.2f}–{ci[k][1]:.2f}"
+
+    st.markdown(f"""
+**Data.** LegalBench-RAG-mini (CUAD subset): 29 SEC EDGAR commercial contracts and 194 benchmark questions,
+each with the exact character span of the correct clause, plus 35 unanswerable questions.
+Questions are split into **train** (140 answerable + 28 unanswerable) for every design decision and
+threshold, and **test** ({t['n_answerable']} + {t['n_unanswerable']}) for reporting.
+
+#### Test results
+
+| Metric | Baseline (plain BM25) | Final (`final_v4`) | 95% CI (final) |
+|---|---:|---:|---:|
+| **Recall@5**: share of the correct clause text found in the top 5 | {b['recall@5']:.3f} | **{f['recall@5']:.3f}** | {rng('recall@5')} |
+| **Recall@1** | {b['recall@1']:.3f} | **{f['recall@1']:.3f}** | {rng('recall@1')} |
+| **Precision@5**: share of returned text that is the correct clause | {b['precision@5']:.3f} | **{f['precision@5']:.3f}** | {rng('precision@5')} |
+| **Precision@1** | {b['precision@1']:.3f} | **{f['precision@1']:.3f}** | {rng('precision@1')} |
+| Recall@64 | {b['recall@64']:.3f} | {f['recall@64']:.3f} | |
+| Unanswerable questions correctly refused | {ba['correct_abstentions']}/{t['n_unanswerable']} | {fa['correct_abstentions']}/{t['n_unanswerable']} | |
+| Answerable questions wrongly refused | {ba['false_abstentions']}/{t['n_answerable']} | {fa['false_abstentions']}/{t['n_answerable']} | |
+| Passages whose offsets don't match the source | {b['offset_errors']} | {f['offset_errors']} | |
+
+Recall@5 rises from {b['recall@5']:.2f} to {f['recall@5']:.2f}: **+{(f['recall@5'] - b['recall@5']) * 100:.0f}
+percentage points, about {f['recall@5'] / b['recall@5']:.0f}×**. Confidence intervals are a 10,000-sample bootstrap
+over the {t['n_answerable']} answerable test questions.
+
+**Why precision is low.** The correct answer is usually a short span (median ≈ 320 characters), while each
+returned passage is a paragraph chunk of up to 1,000 characters. Most of every returned passage is therefore
+correct-but-surrounding text, which caps precision even when the right clause is found. Returning shorter
+sub-passages (the `retrieval.refine` option, off in the final config) is the natural next step.
+
+**Read these numbers with care.**
+- **Small sample.** {t['n_answerable']} answerable questions: one or two questions move recall by 2–4 points, hence the wide intervals.
+- **Test reuse.** The test split was evaluated {t['test_runs_logged']} times (`artifacts/test_runs.jsonl`). The final
+  config was chosen on train before its first test run and nothing was tuned on test, but the numbers are not a
+  fully blind estimate.
+- **Few negatives.** Only {t['n_unanswerable']} unanswerable test questions, and 4 of them are refused because they
+  name no contract, so {t['n_unanswerable']}/{t['n_unanswerable']} is weak evidence for the score threshold.
+""")
+
+    st.markdown("#### What each component contributes (train split only)")
+    rows = summary["ablation_train"]
+    full = rows[0]
+    lines = ["| Configuration | Recall@1 | Recall@5 | Δ Recall@5 |", "|---|---:|---:|---:|"]
+    for r in rows:
+        d = (r["recall@5"] - full["recall@5"]) * 100
+        delta = "" if r is full else ("no change" if abs(d) < 0.05 else f"{d:+.1f} pts")
+        name = f"**{r['variant']}**" if r is full else r["variant"]
+        lines.append(f"| {name} | {r['recall@1']:.3f} | {r['recall@5']:.3f} | {delta} |")
+    st.markdown("\n".join(lines))
+    st.caption(
+        "Each row switches one component off and re-runs the train split; the test split is never used for this. "
+        "Overlap trimming and typo correction do not change benchmark recall: trimming removes duplicate overlapping "
+        "passages from what the user sees, and every benchmark question spells its contract correctly, while real users don't."
+    )
+
+    st.markdown("#### Why not a neural reranker or an LLM?")
+    lines = ["| Second stage (test split) | Recall@1 | Recall@5 | Time per query | Peak memory |", "|---|---:|---:|---:|---:|"]
+    for r in summary["second_stage_test"]:
+        ms = r["mean_query_ms"]
+        when = f"{ms:.2f} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+        lines.append(f"| {r['variant']} | {r['recall@1']:.3f} | {r['recall@5']:.3f} | {when} | {r['peak_rss_mib']:,.0f} MB |")
+    st.markdown("\n".join(lines))
+    st.caption(
+        "Both rerankers were rejected on the train split before these test runs and are reported for completeness. "
+        "They lowered Recall@1 and Recall@5 on these contracts while adding seconds of latency and gigabytes of memory; "
+        "the LLM verifier changed no result. Time for the verifier is per verified query. Details: REPORT.md §12–§14."
+    )
+
+    st.markdown("#### Retrieval pipeline")
+    st.code("""
+Query: "Consider the <Agreement> between <Party A> and <Party B>; <Question>"
+  │
+  ├── 1. Contract identification & routing
+  │      Splits the contract preamble from the question; fixes small typos in the contract name
+  │      Ranks the 29 contracts by title + first 3,000 chars and keeps the best one
+  │      (or uses the contract picked in the sidebar)
+  │
+  ├── 2. Query refinement
+  │      Ranks with the question only; drops generic words ("agreement", "clause", "hereunder", ...)
+  │      Adds clause-vocabulary synonyms at 0.5× weight
+  │
+  ├── 3. BM25 ranking
+  │      Okapi BM25 (k1=1.5, b=0.75) over paragraph chunks (≤1,000 chars, 300-char overlap)
+  │      Trims passages that overlap a higher-ranked one, so text is not shown twice
+  │
+  ├── 4. Calibrated refusal (thresholds set on the train split only)
+  │      No contract named:   best match over all contracts < 0.213 → "off-topic"
+  │      Contract identified: normalised BM25 score of the full query < 0.274 → "not enough evidence"
+  │
+  └── 5. Verbatim output
+         Each passage is document[start:end] of the original text, with its offsets
+""", language="text")
 
 
 def main() -> None:
@@ -233,22 +448,15 @@ def main() -> None:
     except Exception as e:  # pragma: no cover - surfaced to the user without a traceback dump
         st.error(f"Could not load the pipeline ({type(e).__name__}). Check the config file: {CONFIG}")
         return
+    summary = load_summary()
 
-    # Header & Value Proposition
     st.title("⚖️ Contract Intelligence Assistant (CIA)")
     st.markdown(
-        "**Sub-millisecond, audit-grade legal clause retrieval with calibrated abstention over commercial contracts.**  \n"
-        "Returns verbatim excerpts with exact source character offsets. "
-        "Unlike generative LLMs, CIA **refuses to hallucinate** when evidence is missing or out-of-domain."
+        "**Finds the clause in a commercial contract that answers your question, or says it can't.**  \n"
+        "Results are verbatim passages with their character offsets in the source contract. Nothing is "
+        "generated, so every answer can be checked against the original text."
     )
-
-    # Hero Engineering Metrics
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Query Latency", "< 1 ms", "Pure CPU / In-Memory")
-    m2.metric("Memory Footprint", "~55 MB", "Free Tier Friendly")
-    m3.metric("Held-Out Recall@5", "78.2%", "+65.4% over baseline")
-    m4.metric("Hallucination Rate", "0%", "Verbatim Char Offsets")
-
+    render_headline(summary)
     st.caption(DISCLAIMER)
 
     # Sidebar Controls
@@ -289,71 +497,10 @@ def main() -> None:
         render_search_tab(pipeline, top_k, document)
 
     with tab_browse:
-        st.subheader("Indexed Commercial Contracts")
-        st.markdown("Browse and inspect any of the 29 SEC EDGAR commercial contracts indexed in CIA:")
-
-        browse_doc = st.selectbox(
-            "Select contract to inspect:",
-            sorted(pipeline.documents.keys()),
-            format_func=lambda d: f"{pretty_doc_name(d)} ({d.split('/')[-1]})"
-        )
-        if browse_doc and browse_doc in pipeline.documents:
-            doc_text = pipeline.documents[browse_doc]
-            b1, b2, b3 = st.columns(3)
-            b1.metric("Total Characters", f"{len(doc_text):,}")
-            b2.metric("Approx. Word Count", f"{len(doc_text.split()):,}")
-            chunks_count = sum(1 for c in pipeline.index.chunks if c.document_id == browse_doc)
-            b3.metric("Indexed Chunks", f"{chunks_count}")
-
-            with st.expander("📄 View Contract Preamble & First 2,500 Characters", expanded=True):
-                st.text(doc_text[:2500] + ("\n\n[... Remaining contract text omitted for preview ...]" if len(doc_text) > 2500 else ""))
+        render_explorer_tab(pipeline)
 
     with tab_architecture:
-        st.subheader("System Architecture & Technical Specifications")
-        st.markdown("""
-### Why BM25 + Preamble Routing instead of Dense / LLM RAG?
-1. **Zero Hallucination:** In legal compliance, generative approximations are inadmissible. CIA returns exact character spans verified against source text.
-2. **Sub-millisecond Latency:** Executes in `< 1 ms` per query on CPU with `~55 MB` RAM, compared to >500 ms and gigabytes of VRAM for heavy cross-encoders or local LLMs.
-3. **Calibrated Abstention:** Calibrated on train data to abstain with high balanced accuracy (>99%) when evidence is absent or out-of-domain.
-""")
-
-        st.markdown("#### Held-Out Test Split Performance (CUAD Subset)")
-        st.markdown("""
-| Metric (Held-out Test) | Baseline | Final Configuration (`final_v4`) | Impact |
-|---|---|---|---|
-| **Precision@1 / Recall@1** | 0.003 / 0.018 | **0.264 / 0.588** | **+32x Recall@1** |
-| **Recall@5 (Primary)** | 0.128 | **0.782** | **+65.4% gain** |
-| **Recall@64** | 0.378 | **0.961** | Captures 96.1% of all gold clauses |
-| **False Abstentions (Answerable)** | 3 / 54 | **1 / 54** | Only 1 false rejection |
-| **Correct Abstentions (Unanswerable)** | 7 / 7 | **7 / 7 (100%)** | 0% failure to abstain |
-| **Balanced Abstention Accuracy** | 0.972 | **0.991** | Near-perfect abstention |
-| **Character Offset Violations** | 0 | **0** | Exact verbatim extraction |
-| **Query Latency / RAM** | < 1 ms / 55 MB | **< 1 ms / 55 MB** | Sub-millisecond CPU execution |
-""")
-
-        st.markdown("#### Retrieval Pipeline Flow")
-        st.code("""
-Query: "Consider the <Agreement> between <Party A> and <Party B>; <Question>"
-  │
-  ├── 1. Preamble Parsing & Preamble Routing
-  │      Matches contract preamble against contract header index
-  │      (or overridden by explicit sidebar selection)
-  │
-  ├── 2. Query Refinement & Expansion
-  │      Strips boilerplate template words ("contract", "agreement", "clause")
-  │      Injects controlled clause vocabulary at 0.5x weight
-  │
-  ├── 3. Boundary-Aware BM25 Ranking
-  │      Scores paragraph chunks with Okapi BM25 (k1=1.5, b=0.75)
-  │      Trims overlapping chunk boundaries to prevent redundancy
-  │
-  ├── 4. Calibrated Abstention Guard
-  │      Calculates normalized BM25 score of unmodified query
-  │      If score < 0.2739 (or 0.2130 for off-topic), abstains cleanly
-  │
-  └── 5. Exact Offset Output
-         Verifies character offsets [start, end) against original document
-""", language="text")
+        render_benchmarks_tab(summary)
 
 
 if __name__ == "__main__":
