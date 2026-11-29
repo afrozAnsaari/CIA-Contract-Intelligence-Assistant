@@ -1,0 +1,18 @@
+# Keep secrets, local junk and large dev-only files out of the build context.
+# The Dockerfile copies only what the app needs; this just keeps the context small.
+.git/
+.env
+.env.*
+.venv/
+venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+tests/
+artifacts/
+data/processed/
+*.pdf
+prompt.md
+REPORT.md
+uv.lock
+requirements-all.txt

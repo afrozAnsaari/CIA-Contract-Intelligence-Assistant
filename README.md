@@ -211,6 +211,18 @@ Notes:
   installed by `requirements.txt`; the final configuration doesn't use them.
 - Streamlit's server settings are in [`.streamlit/config.toml`](.streamlit/config.toml).
 
+**Option C: Docker image.** The [`Dockerfile`](Dockerfile) builds the same app as a container
+(multi-stage, Python 3.13-slim pinned by digest, non-root user, built-in health check).
+
+```bash
+docker compose up --build                 # or: docker build -t cia-app . && docker run -p 8501:8501 cia-app
+# http://localhost:8501   (health: /_stcore/health)
+```
+
+On Render, choose *New → Web Service*, pick **Docker** as the language, and leave the build and
+start commands empty. The image reads Render's `$PORT`, so nothing else needs setting. `CIA_CONFIG`
+defaults to `configs/final.yaml` and can still be overridden.
+
 ## CLI command reference
 
 | Subcommand | Main arguments | Purpose |

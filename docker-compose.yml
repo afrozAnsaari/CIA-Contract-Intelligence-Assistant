@@ -1,0 +1,17 @@
+# Run the Contract Intelligence Assistant with one command:
+#
+#   docker compose up --build
+#
+#   App:  http://localhost:8501   (health at /_stcore/health)
+#
+# Everything here is for local use. On Render the same image is used,
+# and Render's $PORT overrides the port automatically.
+
+services:
+  app:
+    build: .
+    image: cia-app:local
+    environment:
+      CIA_CONFIG: configs/final.yaml
+    ports: ["8501:8501"]
+    restart: unless-stopped
