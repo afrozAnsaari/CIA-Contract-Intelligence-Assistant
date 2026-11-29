@@ -104,6 +104,118 @@ def run_query(pipeline: Pipeline, query: str, top_k: int, document: str | None =
     return pipeline.search(query, top_k=top_k, document=document)
 
 
+def render_search_tab(pipeline: Pipeline, top_k: int, document: str | None) -> None:
+    """Interactive search tab. Its early `return`s end only this function, so the other tabs still render."""
+    # Recruiter showcase selectbox
+    preset_labels = [p["label"] for p in PRESETS]
+    selected_preset_label = st.selectbox(
+        "💡 Recruiter Showcase (1-Click Interactive Demos):",
+        preset_labels,
+        index=0,
+        help="Select a scenario to populate an example query demonstrating retrieval, typo tolerance, or abstention."
+    )
+    selected_preset = next(p for p in PRESETS if p["label"] == selected_preset_label)
+
+    if selected_preset["description"]:
+        st.info(f"**Scenario:** {selected_preset['description']}")
+
+    # Form: keeping text_area[0] and button[0] as first elements for automated testing compatibility
+    with st.form("search"):
+        query = st.text_area(
+            "Ask a question about the contracts",
+            value=selected_preset["query"],
+            height=100,
+            placeholder="e.g. Consider the ... Agreement between X and Y; What restrictions apply to sublicensing?\n\nTip: Or pick a contract in the sidebar to ask direct questions like 'What is the governing law?'",
+            help="Type a question using the 'Consider the <Contract>; <Question>' syntax, or select a contract from the sidebar to query directly."
+        )
+        submitted = st.form_submit_button("Search Evidence", type="primary")
+
+    if not submitted:
+        return
+
+    if not query.strip():
+        st.warning("Please enter a question.")
+        return
+
+    try:
+        res = run_query(pipeline, query, top_k, document)
+    except PipelineError as e:
+        st.error(str(e))
+        return
+    except Exception as e:  # pragma: no cover
+        st.error(f"Search failed ({type(e).__name__}).")
+        return
+
+    st.markdown(f"**Query:** {res.query}")
+    if res.document_filter:
+        st.caption(f"Restricted to contract: {pretty_doc_name(res.document_filter)}")
+    if res.contract_correction:
+        st.info(res.correction_text())
+
+    if res.abstention_reason == "off_topic":
+        st.warning(
+            f"🛡️ **Abstained — Off-Topic Query Detected**  \n"
+            f"Nothing in the indexed contracts matches this question ({res.signal_text()}).  \n"
+            "*CIA's calibrated threshold protects against hallucinations by refusing to guess on unrelated topics.*"
+        )
+        return
+
+    if res.abstention_reason == "contract_not_identified":
+        st.warning(
+            "📋 **Abstained — Which contract?**  \n"
+            "The question does not name a contract, and none was selected in the sidebar. "
+            "Name it in the question (`Consider the <Agreement> between <A> and <B>; <question>`) or select a contract from the sidebar."
+        )
+        if res.contract_candidates:
+            st.markdown("**Closest matching indexed contracts:**")
+            for c in res.contract_candidates:
+                st.markdown(f"- **{pretty_doc_name(c)}** (`{c}`)")
+        return
+
+    if res.abstained:
+        st.warning(
+            f"🛡️ **Abstained — Insufficient Evidence**  \n"
+            f"No sufficiently relevant evidence found in the indexed contracts (reason: `{res.abstention_reason}`; {res.signal_text()}).  \n"
+            "*CIA abstains when evidence confidence is below the train-calibrated threshold to ensure audit reliability.*"
+        )
+        if res.contract_candidates:
+            st.markdown("Did you mean:\n" + "\n".join(f"- `{pretty_doc_name(c)}`" for c in res.contract_candidates))
+        return
+
+    st.success(f"✅ Found {len(res.passages)} passage(s)  ({res.signal_text()})")
+
+    for p in res.passages:
+        with st.container(border=True):
+            c_rank, c_score, c_offsets = st.columns([1, 2, 2])
+            c_rank.markdown(f"### Rank #{p['rank']}")
+                
+            rr = (f" • rerank `{p['rerank_score']:.4f}`" if p.get("rerank_score") is not None else "")
+            bm25_r = f"BM25 rank {p['bm25_rank']}" if "bm25_rank" in p else ""
+            c_score.metric("Evidence Score", f"{p['score']:.4f}", f"{bm25_r}{rr}")
+
+            span_len = p["end_offset"] - p["start_offset"]
+            c_offsets.metric("Source Offsets", f"[{p['start_offset']}, {p['end_offset']})", f"{span_len:,} chars")
+
+            st.markdown(f"**Contract:** `{pretty_doc_name(p['document_id'])}`")
+            st.text(p["text"])
+
+            # Verifiable surrounding context preview
+            full_doc = pipeline.documents.get(p["document_id"], "")
+            if full_doc:
+                with st.expander("🔍 View surrounding context in source document (±250 characters)"):
+                    ctx_start = max(0, p["start_offset"] - 250)
+                    ctx_end = min(len(full_doc), p["end_offset"] + 250)
+                    before = full_doc[ctx_start:p["start_offset"]]
+                    matched = full_doc[p["start_offset"]:p["end_offset"]]
+                    after = full_doc[p["end_offset"]:ctx_end]
+                    st.markdown(
+                        f"...{html.escape(before)}"
+                        f"<mark style='background-color: #ffeb3b; color: black; padding: 2px 4px; border-radius: 3px; font-weight: bold;'>{html.escape(matched)}</mark>"
+                        f"{html.escape(after)}...",
+                        unsafe_allow_html=True
+                    )
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Contract Intelligence Assistant (CIA)",
@@ -174,114 +286,7 @@ def main() -> None:
     ])
 
     with tab_search:
-        # Recruiter showcase selectbox
-        preset_labels = [p["label"] for p in PRESETS]
-        selected_preset_label = st.selectbox(
-            "💡 Recruiter Showcase (1-Click Interactive Demos):",
-            preset_labels,
-            index=0,
-            help="Select a scenario to populate an example query demonstrating retrieval, typo tolerance, or abstention."
-        )
-        selected_preset = next(p for p in PRESETS if p["label"] == selected_preset_label)
-
-        if selected_preset["description"]:
-            st.info(f"**Scenario:** {selected_preset['description']}")
-
-        # Form: keeping text_area[0] and button[0] as first elements for automated testing compatibility
-        with st.form("search"):
-            query = st.text_area(
-                "Ask a question about the contracts",
-                value=selected_preset["query"],
-                height=100,
-                placeholder="e.g. Consider the ... Agreement between X and Y; What restrictions apply to sublicensing?\n\nTip: Or pick a contract in the sidebar to ask direct questions like 'What is the governing law?'",
-                help="Type a question using the 'Consider the <Contract>; <Question>' syntax, or select a contract from the sidebar to query directly."
-            )
-            submitted = st.form_submit_button("Search Evidence", type="primary")
-
-        if not submitted:
-            return
-
-        if not query.strip():
-            st.warning("Please enter a question.")
-            return
-
-        try:
-            res = run_query(pipeline, query, top_k, document)
-        except PipelineError as e:
-            st.error(str(e))
-            return
-        except Exception as e:  # pragma: no cover
-            st.error(f"Search failed ({type(e).__name__}).")
-            return
-
-        st.markdown(f"**Query:** {res.query}")
-        if res.document_filter:
-            st.caption(f"Restricted to contract: {pretty_doc_name(res.document_filter)}")
-        if res.contract_correction:
-            st.info(res.correction_text())
-
-        if res.abstention_reason == "off_topic":
-            st.warning(
-                f"🛡️ **Abstained — Off-Topic Query Detected**  \n"
-                f"Nothing in the indexed contracts matches this question ({res.signal_text()}).  \n"
-                "*CIA's calibrated threshold protects against hallucinations by refusing to guess on unrelated topics.*"
-            )
-            return
-
-        if res.abstention_reason == "contract_not_identified":
-            st.warning(
-                "📋 **Abstained — Which contract?**  \n"
-                "The question does not name a contract, and none was selected in the sidebar. "
-                "Name it in the question (`Consider the <Agreement> between <A> and <B>; <question>`) or select a contract from the sidebar."
-            )
-            if res.contract_candidates:
-                st.markdown("**Closest matching indexed contracts:**")
-                for c in res.contract_candidates:
-                    st.markdown(f"- **{pretty_doc_name(c)}** (`{c}`)")
-            return
-
-        if res.abstained:
-            st.warning(
-                f"🛡️ **Abstained — Insufficient Evidence**  \n"
-                f"No sufficiently relevant evidence found in the indexed contracts (reason: `{res.abstention_reason}`; {res.signal_text()}).  \n"
-                "*CIA abstains when evidence confidence is below the train-calibrated threshold to ensure audit reliability.*"
-            )
-            if res.contract_candidates:
-                st.markdown("Did you mean:\n" + "\n".join(f"- `{pretty_doc_name(c)}`" for c in res.contract_candidates))
-            return
-
-        st.success(f"✅ Found {len(res.passages)} passage(s)  ({res.signal_text()})")
-
-        for p in res.passages:
-            with st.container(border=True):
-                c_rank, c_score, c_offsets = st.columns([1, 2, 2])
-                c_rank.markdown(f"### Rank #{p['rank']}")
-                
-                rr = (f" • rerank `{p['rerank_score']:.4f}`" if p.get("rerank_score") is not None else "")
-                bm25_r = f"BM25 rank {p['bm25_rank']}" if "bm25_rank" in p else ""
-                c_score.metric("Evidence Score", f"{p['score']:.4f}", f"{bm25_r}{rr}")
-
-                span_len = p["end_offset"] - p["start_offset"]
-                c_offsets.metric("Source Offsets", f"[{p['start_offset']}, {p['end_offset']})", f"{span_len:,} chars")
-
-                st.markdown(f"**Contract:** `{pretty_doc_name(p['document_id'])}`")
-                st.text(p["text"])
-
-                # Verifiable surrounding context preview
-                full_doc = pipeline.documents.get(p["document_id"], "")
-                if full_doc:
-                    with st.expander("🔍 View surrounding context in source document (±250 characters)"):
-                        ctx_start = max(0, p["start_offset"] - 250)
-                        ctx_end = min(len(full_doc), p["end_offset"] + 250)
-                        before = full_doc[ctx_start:p["start_offset"]]
-                        matched = full_doc[p["start_offset"]:p["end_offset"]]
-                        after = full_doc[p["end_offset"]:ctx_end]
-                        st.markdown(
-                            f"...{html.escape(before)}"
-                            f"<mark style='background-color: #ffeb3b; color: black; padding: 2px 4px; border-radius: 3px; font-weight: bold;'>{html.escape(matched)}</mark>"
-                            f"{html.escape(after)}...",
-                            unsafe_allow_html=True
-                        )
+        render_search_tab(pipeline, top_k, document)
 
     with tab_browse:
         st.subheader("Indexed Commercial Contracts")
